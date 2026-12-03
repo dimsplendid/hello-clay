@@ -130,13 +130,13 @@ void dict_set(Dict *dict, int key, int val) {
 // DICT_FREE(&x);
 // ```
 
-#define DICT_ID(X) _Generic((X), \
-    int:    dict_hash_u32,       \
-    String_View: dict_hash_sv    \
+#define HM_ID(X) _Generic((X), \
+    uint32_t:    hm_hash_u32,  \
+    String_View: hm_hash_sv    \
 )(X, 0)
 
-int dict_hash_u32(int key, const int seed) {
-    int hash = seed;
+uint32_t hm_hash_u32(uint32_t key, const uint32_t seed) {
+    uint32_t hash = seed;
     hash += (key + 48);
     hash += (hash << 10);
     hash ^= (hash >> 6);
@@ -147,9 +147,9 @@ int dict_hash_u32(int key, const int seed) {
     return hash;
 }
 
-int dict_hash_sv(String_View key, const int seed) {
-    int hash = seed;
-    for (int i = 0; i < key.count; ++i) {
+uint32_t hm_hash_sv(String_View key, const uint32_t seed) {
+    uint32_t hash = seed;
+    for (size_t i = 0; i < key.count; ++i) {
         hash += key.items[i];
         hash += (hash << 10);
         hash ^= (hash >> 6);
@@ -162,48 +162,100 @@ int dict_hash_sv(String_View key, const int seed) {
 }
 
 typedef struct {
-    struct {
-        String_View key;
-        String_View val;
-    } *items;
-    int *addr;
+    // API name
+    String_View *keys;
+    String_View *vals;
+    // API type-name
+    int32_t *addrs;
+    uint32_t *hash_keys;
     size_t count;
     size_t capacity;
-} Dict_SV_SV;
+} SV_SV_Hash_Map;
 
+// Initial capacity of a hash map
+#ifndef HM_INIT_CAP
+#define HM_INIT_CAP 256
+#endif
 
-// void dict_reserve(Dict_SV_SV *dict, size_t expected_capacity) {
-    
-// }
+typedef struct {
+    Option_Tag option;
+    uint32_t   val;
+} Option_U32;
 
+#define UNWRAP(X) (assert((X).option != NONE), (X).val)
 
-// #define DICT_SET(dict, key, val) {
-// void dict_set_macro(Dict_SV_SV *dict, String_View key, String_View val) {
-//     // init
-//     size_t expect_capacity = dict->capacity ? dict->count + 1 : 4;
-//     if ((float)(dict->count + 1) / ((float)dict->capacity + 1) > LOAD_FACTOR){
-//         dict->addr = malloc(expect_capacity * 2 * sizeof(int));
-//         assert(dict->addr != NULL && "Dict alloc fail: Buy more ram");
-//         dict->items = realloc(dict->items, expect_capacity * sizeof(*dict->items));
-//         assert(dict->items != NULL && "Dict alloc fail: Buy more ram");
-//     };
-    
-    // Option_Int i_addr = dict_addr(*dict, key);
+Option_U32 hm_addri(SV_SV_Hash_Map hm, uint32_t hash_key) {
+    for (size_t j = 0; j < (hm).capacity; ++j) {
+        uint32_t addri = (hash_key + j) % (hm).capacity; // linear probe
+        int32_t addr = (hm).addrs[addri];
+        if (addr == -1 || (hm).hash_keys[addr] == hash_key) return (Option_U32){ SOME, addri };
+    }
+    return (Option_U32) { NONE };
+}
 
-    // switch (i_addr.option) {
-    //     case SOME: 
-    //         dict->items[dict->addr[i_addr.val]].val = val;
-    //         break;
-    //     case NONE:
-    //         assert(i_addr.val >= 0 && "No Space for Dict");
-    //         dict->addr[i_addr.val] = dict->count; 
-    //         dict->items[dict->count++] = (Dict_Item) { key, val };
-    //         break;
-    // }
- 
-    // // resize
-    // if ((float)dict->count / (float)dict->capacity > LOAD_FACTOR) dict_alloc(dict, dict->capacity * 2);
-// }
+void hm_free(SV_SV_Hash_Map *hm) {
+    if ((hm)->capacity == 0) return;
+    free((hm)->hash_keys);
+    free((hm)->keys);
+    free((hm)->vals);
+    free((hm)->addrs);
+    (hm)->count = 0;
+    (hm)->capacity = 0;
+}
+
+void hm_reserve(SV_SV_Hash_Map *hm, size_t expected_capacity) {
+    // do {
+        if (expected_capacity > hm->capacity) {
+            if ((hm)->capacity == 0) {
+                (hm)->capacity = HM_INIT_CAP;
+            }
+            while ((expected_capacity) > (hm)->capacity) {
+                (hm)->capacity *= 2;
+            }
+            (hm)->keys = realloc((hm)->keys, (hm)->capacity * sizeof(*(hm)->keys));
+            (hm)->vals = realloc((hm)->vals, (hm)->capacity * sizeof(*(hm)->vals));
+            free((hm)->addrs);
+            (hm)->addrs = malloc((hm)->capacity * sizeof(uint32_t));
+            (hm)->hash_keys = realloc((hm)->hash_keys, (hm)->capacity * sizeof(*(hm)->hash_keys));
+            assert((hm)->keys != NULL && (hm)->vals != NULL && (hm)->addrs != NULL && (hm)->hash_keys && "Buy more RAM lol");
+            for (size_t i = 0; i < (hm)->capacity; ++i) {
+                (hm)->addrs[i] = -1;
+            }
+            for (size_t i = 0; i < (hm)->count; ++i) {
+                uint32_t addri = UNWRAP(hm_addri(*(hm), (hm)->hash_keys[i]));
+                (hm)->addrs[addri] = i;
+            }
+        }
+    // } while(0)
+}
+
+void hm_set(SV_SV_Hash_Map *hm, String_View key, String_View val) {
+    uint32_t hash_key = HM_ID(key);
+    hm_reserve((hm), (hm)->count + 1);
+    uint32_t addri = UNWRAP(hm_addri(*(hm), hash_key));
+    if ((hm)->hash_keys[addri] == hash_key) {
+        (hm)->vals[(hm)->addrs[addri]] = val;
+    } else {
+        (hm)->keys[(hm)->count] = key;
+        (hm)->vals[(hm)->count] = val;
+        (hm)->hash_keys[(hm)->count] = hash_key;
+        (hm)->addrs[addri] = (hm)->count;
+        (hm)->count++;
+    }
+}
+
+typedef struct {
+    Option_Tag option;
+    String_View val;
+} Option_SV;
+
+Option_SV hm_get(SV_SV_Hash_Map hm, String_View key) {
+   if ((hm).count == 0) return (Option_SV) { NONE };
+   uint32_t hash_key = HM_ID(key);
+   uint32_t addri = UNWRAP(hm_addri(hm, hash_key));
+   if (hm.addrs[addri] < 0) return (Option_SV) { NONE };
+   return (Option_SV) { SOME, hm.vals[hm.addrs[addri]] };
+}
 
 // #define DICT_DEBUG_MAIN
 #ifdef DICT_DEBUG_MAIN
@@ -247,9 +299,16 @@ int fib_cache(int n) {
 }
 
 int main(void) {
-    printf("Hash(32) = %u\n", DICT_ID(32));
-    printf("Hash(\"hash\") = %u\n", DICT_ID(SVLIT("hash")));
-    printf("Hash(\"化學\") = %u\n", DICT_ID(SVLIT("化學")));
+    SV_SV_Hash_Map hm = {};
+
+    hm_set(&hm, SVLIT("Hello"), SVLIT("ALEX"));
+    hm_set(&hm, SVLIT("Hello"), SVLIT("World!"));
+    hm_set(&hm, SVLIT("中文"), SVLIT("也可以"));
+
+    printf("hm[Hello] = "SV_Fmt"\n", SV_Arg(UNWRAP(hm_get(hm, SVLIT("Hello")))));
+    printf("hm[中文] = "SV_Fmt"\n", SV_Arg(UNWRAP(hm_get(hm, SVLIT("中文")))));
+
+    return 0;
     
     begin_clock("Dict Random test"); {    
         Dict dict = {0};

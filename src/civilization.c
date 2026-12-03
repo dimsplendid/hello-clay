@@ -19,10 +19,10 @@ constexpr Clay_Color DEFAULT_TEXT_COLOR = { 255, 255, 255, 255 };
 constexpr uint32_t FONT_ID_DEFAULT = 0;
 
 #define RESOURCE_LIST                                                                                                   \
-    X(LAND  , .count = 1.5e14, .unit = 1  , .color = ORANGE)                                                            \
-    X(TREE  , .count = 3e12  , .unit = 15 , .color = GREEN, .grow_rate = 1.45, .energy = 9.25e9, .consume_rate = 1e-1)  \
-    X(WORKER, .count = 0e8   , .unit = 1e6, .color = BLUE , .grow_rate = 1.0025)                                        \
-    X(BOILER,                               .color = GRAY)
+    X(LAND   , .count = 1.5e14, .unit = 1  , .color = ORANGE)                                                            \
+    X(TREE   , .count = 3e12  , .unit = 15 , .color = GREEN, .grow_rate = 1.45, .energy = 9.25e9, .consume_rate = 1e-1)  \
+    X(WORKER , .count = 0e8   , .unit = 1e6, .color = BLUE , .grow_rate = 1.0025)                                        \
+    X(FACTROY,                               .color = GRAY)
 
 typedef enum {
 #define X(name, ...) name,
@@ -45,6 +45,11 @@ typedef struct {
     char *items[32];
     size_t count;
 } Fixed_Str_Array;
+
+typedef struct {
+    // NOTE: Diffferet events would have different tendency and would change the pool of next upgrade.
+    //       也許可以用孫敬之前說的花色？技術、文明的分類？
+} Tendency;
 
 typedef enum {
     TECHNOLOGY,
@@ -124,15 +129,51 @@ struct {
         .items = {
             {
                 .event = {
-                    // .id = CLAY_ID("農業"),
+                    .id = 0,
                     .kind = TECHNOLOGY,
                     .name = SVLIT("農業"),
-        
+                    .effects = {
+                        .items = {
+                            {
+                                .kind = WORKER,
+                                .delta_grow_rate = 0.5,
+                            }
+                        },
+                        .count = 1,
+                    }
                 },
-            }
-        }
+            },
+        },
+        .count = 1,
     }
 };
+
+
+
+typedef struct {
+    Event items[4];
+    size_t count;
+} Random_Event_Array; 
+
+Random_Event_Array upgrade_random_gen() {
+    return (Random_Event_Array){
+        .items = {
+            {
+                .name = SVLIT("農業"),
+            },
+            {
+                .name = SVLIT("肥料"),
+            },
+            {
+                .name = SVLIT("除草劑"),
+            },
+            {
+                .name = SVLIT("工業"),
+            },
+        },
+        .count = 4,
+    };
+}
 
 Font load_font(const char *file_name) {
     struct {
@@ -540,7 +581,8 @@ int main(void) {
                             .childGap = 20,
                         }                     
                     }) {
-                        for (uint32_t i = 0; i < 4; ++i) {
+                        Random_Event_Array events = upgrade_random_gen();
+                        for (uint32_t i = 0; i < events.count; ++i) {
                             CLAY(
                                 CLAY_SID(game_frame_str("card-%u", i)),
                                 {
@@ -549,11 +591,15 @@ int main(void) {
                                         .sizing = layout_expand,
                                         .childGap = 4,
                                         .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                                        .childAlignment = align_center,
                                     },
                                     .cornerRadius = CLAY_CORNER_RADIUS(16),
                                 }
                             ) {
-                                
+                                String_View name = events.items[i].name;
+                                CLAY_TEXT(clay_str_from_sv(name), {
+                                     .fontSize = 48, .textColor = DEFAULT_TEXT_COLOR  
+                                });
                             }
                         }
                         
