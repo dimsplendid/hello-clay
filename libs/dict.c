@@ -135,6 +135,11 @@ void dict_set(Dict *dict, int key, int val) {
     String_View: hm_hash_sv    \
 )(X, 0)
 
+typedef enum {
+    HM_EMPTY_SLOT = -1,
+    HM_DELET_SLOT = -2,
+} Hash_Map_Tag;
+
 uint32_t hm_hash_u32(uint32_t key, const uint32_t seed) {
     uint32_t hash = seed;
     hash += (key + 48);
@@ -166,7 +171,7 @@ typedef struct {
     String_View *keys;
     String_View *vals;
     // API type-name
-    int32_t *addrs;
+    int32_t *offsets;
     uint32_t *hash_keys;
     size_t count;
     size_t capacity;
@@ -184,11 +189,12 @@ typedef struct {
 
 #define UNWRAP(X) (assert((X).option != NONE), (X).val)
 
-Option_U32 hm_addri(SV_SV_Hash_Map hm, uint32_t hash_key) {
+Option_U32 hm_offseti(SV_SV_Hash_Map hm, String_View key) {
+    uint32_t hash_key = HM_ID(key);
     for (size_t j = 0; j < (hm).capacity; ++j) {
-        uint32_t addri = (hash_key + j) % (hm).capacity; // linear probe
-        int32_t addr = (hm).addrs[addri];
-        if (addr == -1 || (hm).hash_keys[addr] == hash_key) return (Option_U32){ SOME, addri };
+        uint32_t offseti = (hash_key + j) % (hm).capacity; // linear probe
+        int32_t offset = (hm).offsets[offseti];
+        if (offset == HM_EMPTY_SLOT || sv_eq((hm).keys[offset], key)) return (Option_U32){ SOME, offseti };
     }
     return (Option_U32) { NONE };
 }
@@ -198,7 +204,7 @@ void hm_free(SV_SV_Hash_Map *hm) {
     free((hm)->hash_keys);
     free((hm)->keys);
     free((hm)->vals);
-    free((hm)->addrs);
+    free((hm)->offsets);
     (hm)->count = 0;
     (hm)->capacity = 0;
 }
@@ -214,16 +220,16 @@ void hm_reserve(SV_SV_Hash_Map *hm, size_t expected_capacity) {
             }
             (hm)->keys = realloc((hm)->keys, (hm)->capacity * sizeof(*(hm)->keys));
             (hm)->vals = realloc((hm)->vals, (hm)->capacity * sizeof(*(hm)->vals));
-            free((hm)->addrs);
-            (hm)->addrs = malloc((hm)->capacity * sizeof(uint32_t));
+            free((hm)->offsets);
+            (hm)->offsets = malloc((hm)->capacity * sizeof(*(hm)->offsets));
             (hm)->hash_keys = realloc((hm)->hash_keys, (hm)->capacity * sizeof(*(hm)->hash_keys));
-            assert((hm)->keys != NULL && (hm)->vals != NULL && (hm)->addrs != NULL && (hm)->hash_keys && "Buy more RAM lol");
+            assert((hm)->keys != NULL && (hm)->vals != NULL && (hm)->offsets != NULL && (hm)->hash_keys && "Buy more RAM lol");
             for (size_t i = 0; i < (hm)->capacity; ++i) {
-                (hm)->addrs[i] = -1;
+                (hm)->offsets[i] = HM_EMPTY_SLOT;
             }
             for (size_t i = 0; i < (hm)->count; ++i) {
-                uint32_t addri = UNWRAP(hm_addri(*(hm), (hm)->hash_keys[i]));
-                (hm)->addrs[addri] = i;
+                uint32_t offseti = UNWRAP(hm_offseti(*(hm), (hm)->keys[i]));
+                (hm)->offsets[offseti] = i;
             }
         }
     // } while(0)
@@ -232,16 +238,16 @@ void hm_reserve(SV_SV_Hash_Map *hm, size_t expected_capacity) {
 void hm_set(SV_SV_Hash_Map *hm, String_View key, String_View val) {
     uint32_t hash_key = HM_ID(key);
     hm_reserve((hm), (hm)->count + 1);
-    uint32_t addri = UNWRAP(hm_addri(*(hm), hash_key));
-    if ((hm)->hash_keys[addri] == hash_key) {
-        (hm)->vals[(hm)->addrs[addri]] = val;
-    } else {
+    uint32_t offseti = UNWRAP(hm_offseti(*(hm), key));
+    int32_t index = (hm)->offsets[offseti];
+    if (index == HM_EMPTY_SLOT || (hm)->hash_keys[index] != hash_key || !sv_eq((hm)->keys[index], key)) {
         (hm)->keys[(hm)->count] = key;
         (hm)->vals[(hm)->count] = val;
         (hm)->hash_keys[(hm)->count] = hash_key;
-        (hm)->addrs[addri] = (hm)->count;
+        (hm)->offsets[offseti] = (hm)->count;
         (hm)->count++;
     }
+    (hm)->vals[(hm)->offsets[offseti]] = val;
 }
 
 typedef struct {
@@ -250,16 +256,20 @@ typedef struct {
 } Option_SV;
 
 Option_SV hm_get(SV_SV_Hash_Map hm, String_View key) {
-   if ((hm).count == 0) return (Option_SV) { NONE };
-   uint32_t hash_key = HM_ID(key);
-   uint32_t addri = UNWRAP(hm_addri(hm, hash_key));
-   if (hm.addrs[addri] < 0) return (Option_SV) { NONE };
-   return (Option_SV) { SOME, hm.vals[hm.addrs[addri]] };
+    if ((hm).count == 0) return (Option_SV) { NONE };
+    Option_U32 option_offseti = hm_offseti(hm, key);
+    if (option_offseti.option == NONE) return (Option_SV) { NONE };
+    uint32_t offseti = option_offseti.val;
+    int32_t index = hm.offsets[offseti];
+    if (index == HM_EMPTY_SLOT) return (Option_SV) { NONE };
+    return (Option_SV) { SOME, hm.vals[index] };
 }
 
 // #define DICT_DEBUG_MAIN
 #ifdef DICT_DEBUG_MAIN
 
+#define NOB_IMPLEMENTATION
+#include "../nob.h"
 #include <stdio.h>
 #include <math.h>
 
@@ -298,7 +308,11 @@ int fib_cache(int n) {
     }
 }
 
+void hm_debug(SV_SV_Hash_Map hm) { TODO("hash map debug info") }
+
 int main(void) {
+    printf("Hash Map Test\n");
+    
     SV_SV_Hash_Map hm = {};
 
     hm_set(&hm, SVLIT("Hello"), SVLIT("ALEX"));
@@ -307,6 +321,22 @@ int main(void) {
 
     printf("hm[Hello] = "SV_Fmt"\n", SV_Arg(UNWRAP(hm_get(hm, SVLIT("Hello")))));
     printf("hm[中文] = "SV_Fmt"\n", SV_Arg(UNWRAP(hm_get(hm, SVLIT("中文")))));
+
+    for (uint32_t i = 0; i < 1000; ++i) {
+        String_Builder k = {}, v = {};
+        sb_appendf(&k, "%d", i);
+        sb_appendf(&v, "%d", i * i);
+        String_View key = { .count = k.count, .items = k.items };
+        String_View val = { .count = v.count, .items = v.items };
+        hm_set(&hm, key, val);
+    }
+
+    for (uint32_t i = 500; i < 505; ++i) {
+        String_Builder k = {};
+        sb_appendf(&k, "%d", i);
+        String_View key = { .count = k.count, .items = k.items };
+        printf("hm[%u] = "SV_Fmt"\n", i, SV_Arg(UNWRAP(hm_get(hm, key))));
+    }
 
     return 0;
     
