@@ -205,8 +205,12 @@ void hm_free(SV_SV_Hash_Map *hm) {
     free((hm)->keys);
     free((hm)->vals);
     free((hm)->offsets);
-    (hm)->count = 0;
-    (hm)->capacity = 0;
+    (hm)->hash_keys = NULL;
+    (hm)->keys      = NULL;
+    (hm)->vals      = NULL;
+    (hm)->offsets   = NULL;
+    (hm)->count     = 0;
+    (hm)->capacity  = 0;
 }
 
 void hm_reserve(SV_SV_Hash_Map *hm, size_t expected_capacity) {
@@ -308,20 +312,34 @@ int fib_cache(int n) {
     }
 }
 
-void hm_debug(SV_SV_Hash_Map hm) { TODO("hash map debug info") }
+void hm_get_print(SV_SV_Hash_Map hm, String_View key) {
+    Option_SV val = hm_get(hm, key);
+    switch (val.option) {
+        case NONE: printf("hm["SV_Fmt"] = NONE\n", SV_Arg(key)); break;
+        case SOME: printf("hm["SV_Fmt"] = "SV_Fmt"\n", SV_Arg(key), SV_Arg(val.val)); break;
+    }
+}
+void hm_debug(SV_SV_Hash_Map hm) { TODO("hash map debug info"); }
 
 int main(void) {
     printf("Hash Map Test\n");
     
     SV_SV_Hash_Map hm = {};
 
+    printf("Empyt Hash_Map get test\n");
+
+    hm_get_print(hm, SVLIT("Not Existed Key"));
+
+    printf("hm_set test, duplicate set key \"Hello\" \n");
     hm_set(&hm, SVLIT("Hello"), SVLIT("ALEX"));
     hm_set(&hm, SVLIT("Hello"), SVLIT("World!"));
     hm_set(&hm, SVLIT("中文"), SVLIT("也可以"));
 
+    printf("hm_get test\n");
     printf("hm[Hello] = "SV_Fmt"\n", SV_Arg(UNWRAP(hm_get(hm, SVLIT("Hello")))));
     printf("hm[中文] = "SV_Fmt"\n", SV_Arg(UNWRAP(hm_get(hm, SVLIT("中文")))));
 
+    printf("Add 1000 key test\n");
     for (uint32_t i = 0; i < 1000; ++i) {
         String_Builder k = {}, v = {};
         sb_appendf(&k, "%d", i);
@@ -337,6 +355,16 @@ int main(void) {
         String_View key = { .count = k.count, .items = k.items };
         printf("hm[%u] = "SV_Fmt"\n", i, SV_Arg(UNWRAP(hm_get(hm, key))));
     }
+    printf("hm_free test\n");
+
+    hm_free(&hm);
+    hm_free(&hm); // multiple times
+    hm_free(&hm); // multiple times
+    hm_free(&hm); // multiple times
+    hm_free(&hm); // multiple times
+
+    hm_set(&hm, SVLIT("New Key After Free"), SVLIT("Hello Hash Map"));
+    hm_get_print(hm, SVLIT("New Key After Free"));
 
     return 0;
     
