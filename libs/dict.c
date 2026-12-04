@@ -205,10 +205,10 @@ void hm_free(SV_SV_Hash_Map *hm) {
     free((hm)->keys);
     free((hm)->vals);
     free((hm)->offsets);
-    (hm)->hash_keys = NULL;
-    (hm)->keys      = NULL;
-    (hm)->vals      = NULL;
-    (hm)->offsets   = NULL;
+    (hm)->hash_keys = nullptr;
+    (hm)->keys      = nullptr;
+    (hm)->vals      = nullptr;
+    (hm)->offsets   = nullptr;
     (hm)->count     = 0;
     (hm)->capacity  = 0;
 }
